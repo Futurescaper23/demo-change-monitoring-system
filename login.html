@@ -230,8 +230,9 @@
           }
 
           status.className = "status ok";
-          status.textContent = "Access granted. Opening report...";
-          window.location.href = "/";
+          status.textContent = "Access granted. Opening your workspace...";
+          const next = new URLSearchParams(window.location.search).get("next");
+          window.location.href = body.redirectTo || next || "/";
         } catch (error) {
           status.className = "status error";
           status.textContent = "Could not reach the server.";

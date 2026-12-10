@@ -29,6 +29,11 @@ const INVITATIONS_PATH = resolveAccessUsersPath(
   || (fs.existsSync("/var/data") ? "/var/data/demo-invitations.json" : "./data/demo-invitations.json")
 );
 const LOGIN_PAGE_PATH = path.join(__dirname, "login.html");
+const LYMINGTON_ROUTE = "/lymington";
+const LYMINGTON_DEFAULT_PATH = `${LYMINGTON_ROUTE}/overview.html`;
+const LYMINGTON_ASSETS_PATH = resolveAccessUsersPath(
+  process.env.LYMINGTON_ASSETS_PATH || "./private-assets/lymington-r7"
+);
 const SESSION_COOKIE_NAME = "fsm_session";
 const SESSION_DURATION_MS = 1000 * 60 * 60 * 12;
 const INVITATION_DURATION_DAYS = new Set([3, 7, 14, 30]);
@@ -64,7 +69,7 @@ http.createServer(async (request, response) => {
 
   if (request.method === "GET" && url.pathname === "/login") {
     if (session) {
-      response.writeHead(302, { Location: "/" });
+      response.writeHead(302, { Location: resolvePostLoginPath(session, url.searchParams.get("next")) });
       response.end();
       return;
     }
@@ -94,6 +99,19 @@ http.createServer(async (request, response) => {
 
   if (request.method === "GET" && url.pathname === "/api/site-auth/session") {
     handleSiteAuthSessionRequest(response, session);
+    return;
+  }
+
+  if (isLymingtonRequest(url.pathname)) {
+    if (!session) {
+      redirectToLogin(response, url);
+      return;
+    }
+    if (!hasLymingtonAccess(session)) {
+      sendLymingtonAccessDenied(response);
+      return;
+    }
+    serveLymingtonFile(request, response, url);
     return;
   }
 
@@ -183,6 +201,11 @@ http.createServer(async (request, response) => {
   }
 
   const requestPath = url.pathname === "/" ? "/index.html" : url.pathname;
+  if (requestPath === "/private-assets" || requestPath.startsWith("/private-assets/")) {
+    response.writeHead(404, { "Content-Type": "text/plain; charset=utf-8" });
+    response.end("Not found");
+    return;
+  }
   if (requestPath === "/data/area8-trend-stats.json") {
     response.writeHead(404, { "Content-Type": "text/plain; charset=utf-8" });
     response.end("Not found");
@@ -565,7 +588,8 @@ async function handleSiteAuthLoginRequest(request, response) {
         username: ADMIN_USERNAME,
         label: "Admin master access",
         expiresAt: null,
-        isMaster: true
+        isMaster: true,
+        scopes: ["lymington"]
       };
     } else {
       const users = loadAccessUsers();
@@ -590,7 +614,8 @@ async function handleSiteAuthLoginRequest(request, response) {
         label: matched.label || matched.username,
         expiresAt: matched.expiresAt || null,
         isMaster: false,
-        isAdmin: isLocalDevelopmentAdmin
+        isAdmin: isLocalDevelopmentAdmin,
+        scopes: normaliseAccessScopes(matched.scopes)
       };
     }
 
@@ -607,7 +632,8 @@ async function handleSiteAuthLoginRequest(request, response) {
       accessExpiresAt: authUser.expiresAt,
       authType: "password",
       isMaster: authUser.isMaster,
-      isAdmin: authUser.isAdmin ?? authUser.isMaster
+      isAdmin: authUser.isAdmin ?? authUser.isMaster,
+      scopes: authUser.scopes
     });
 
     sendJson(
@@ -618,8 +644,13 @@ async function handleSiteAuthLoginRequest(request, response) {
         user: {
           username: authUser.username,
           label: authUser.label,
-          expiresAt: authUser.expiresAt
-        }
+        expiresAt: authUser.expiresAt,
+        scopes: authUser.scopes
+      },
+      redirectTo: resolvePostLoginPath({
+        isMaster: authUser.isMaster,
+        scopes: authUser.scopes
+      })
       },
       {
         "Set-Cookie": buildSessionCookie(sessionId, sessionExpiresAt, request)
@@ -655,7 +686,8 @@ function handleSiteAuthSessionRequest(response, session) {
       username: session.username,
       label: session.label,
       expiresAt: session.accessExpiresAt || null,
-      isAdmin: Boolean(session.isAdmin)
+      isAdmin: Boolean(session.isAdmin),
+      scopes: normaliseAccessScopes(session.scopes)
     }
   });
 }
@@ -700,6 +732,7 @@ async function handleAccessUsersCreateRequest(request, response, session) {
       notes,
       expiresAt,
       active,
+      scopes: normaliseAccessScopes(body.scopes),
       ...hashPassword(password),
       createdAt: new Date().toISOString(),
       updatedAt: new Date().toISOString()
@@ -739,6 +772,9 @@ async function handleAccessUsersUpdateRequest(request, response, session) {
     }
     if (typeof body.active !== "undefined") {
       user.active = body.active !== false;
+    }
+    if (typeof body.scopes !== "undefined") {
+      user.scopes = normaliseAccessScopes(body.scopes);
     }
     if (typeof body.expiresAt !== "undefined") {
       user.expiresAt = normaliseExpiry(body.expiresAt);
@@ -921,6 +957,92 @@ function serveLoginPage(response) {
     "Referrer-Policy": "no-referrer"
   });
   fs.createReadStream(LOGIN_PAGE_PATH).pipe(response);
+}
+
+function isLymingtonRequest(pathname) {
+  return pathname === LYMINGTON_ROUTE || pathname.startsWith(`${LYMINGTON_ROUTE}/`);
+}
+
+function normaliseAccessScopes(value) {
+  const candidates = Array.isArray(value) ? value : [];
+  return Array.from(new Set(candidates
+    .map((scope) => String(scope || "").trim().toLowerCase())
+    .filter((scope) => scope === "lymington")
+  ));
+}
+
+function hasLymingtonAccess(session) {
+  return Boolean(session?.isMaster || normaliseAccessScopes(session?.scopes).includes("lymington"));
+}
+
+function resolvePostLoginPath(session, requestedPath = "") {
+  if (hasLymingtonAccess(session)) {
+    const safeRequested = String(requestedPath || "").trim();
+    if (safeRequested === LYMINGTON_ROUTE || safeRequested.startsWith(`${LYMINGTON_ROUTE}/`)) {
+      return safeRequested;
+    }
+    return LYMINGTON_DEFAULT_PATH;
+  }
+  return "/";
+}
+
+function redirectToLogin(response, url) {
+  const next = `${url.pathname}${url.search}`;
+  response.writeHead(302, {
+    Location: `/login?next=${encodeURIComponent(next)}`,
+    "Cache-Control": "no-store"
+  });
+  response.end();
+}
+
+function sendLymingtonAccessDenied(response) {
+  response.writeHead(403, {
+    "Content-Type": "text/plain; charset=utf-8",
+    "Cache-Control": "no-store"
+  });
+  response.end("This account does not have access to the Lymington Harbour client demo.");
+}
+
+function serveLymingtonFile(request, response, url) {
+  let requestPath = "overview.html";
+  if (url.pathname !== LYMINGTON_ROUTE && url.pathname !== `${LYMINGTON_ROUTE}/`) {
+    try {
+      requestPath = decodeURIComponent(url.pathname.slice(`${LYMINGTON_ROUTE}/`.length));
+    } catch {
+      response.writeHead(400, { "Content-Type": "text/plain; charset=utf-8" });
+      response.end("Invalid file path");
+      return;
+    }
+  }
+  const filePath = path.resolve(LYMINGTON_ASSETS_PATH, requestPath);
+  const permittedRoot = `${LYMINGTON_ASSETS_PATH}${path.sep}`;
+  if (!(filePath === LYMINGTON_ASSETS_PATH || filePath.startsWith(permittedRoot))
+    || !fs.existsSync(filePath)
+    || fs.statSync(filePath).isDirectory()) {
+    response.writeHead(404, { "Content-Type": "text/plain; charset=utf-8" });
+    response.end("Not found");
+    return;
+  }
+
+  const stat = fs.statSync(filePath);
+  const etag = `W/\"${stat.size.toString(16)}-${Math.trunc(stat.mtimeMs).toString(16)}\"`;
+  const headers = {
+    "Content-Type": mimeTypes[path.extname(filePath).toLowerCase()] || "application/octet-stream",
+    "ETag": etag,
+    "Cache-Control": "private, max-age=0, must-revalidate",
+    "Referrer-Policy": "same-origin"
+  };
+  if (request.headers["if-none-match"] === etag) {
+    response.writeHead(304, headers);
+    response.end();
+    return;
+  }
+  response.writeHead(200, headers);
+  if (request.method === "HEAD") {
+    response.end();
+    return;
+  }
+  fs.createReadStream(filePath).pipe(response);
 }
 
 function resolveAccessUsersPath(rawPath) {
@@ -1127,6 +1249,7 @@ function sanitiseAccessUsers(users) {
       lastLoginAt: user.lastLoginAt || null,
       loginCount: Number(user.loginCount || 0),
       isAdmin: LOCAL_DEVELOPMENT_AUTH && user.isAdmin === true,
+      scopes: normaliseAccessScopes(user.scopes),
       expired: Boolean(user.expiresAt && Date.parse(user.expiresAt) <= Date.now())
     }));
 }

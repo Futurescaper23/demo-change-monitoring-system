@@ -650,6 +650,7 @@ const els = {
   accessUsernameInput: byId("accessUsernameInput"),
   accessPasswordInput: byId("accessPasswordInput"),
   accessExpiresAtInput: byId("accessExpiresAtInput"),
+  accessLymingtonScopeInput: byId("accessLymingtonScopeInput"),
   accessNotesInput: byId("accessNotesInput"),
   createAccessUserBtn: byId("createAccessUserBtn"),
   accessUserStatus: byId("accessUserStatus"),
@@ -7690,6 +7691,7 @@ function renderAccessUsersAdmin() {
               <label>Username<input type="text" value="${escapeAttr(user.username)}" disabled></label>
               <label>Password reset<input type="password" autocomplete="new-password" data-access-field="password" placeholder="Leave blank to keep current"></label>
               <label>Expires at<input type="datetime-local" data-access-field="expiresAt" value="${escapeAttr(datetimeLocalValue(user.expiresAt))}"></label>
+              <label class="admin-access-checkbox"><input type="checkbox" data-access-field="lymington" ${Array.isArray(user.scopes) && user.scopes.includes("lymington") ? "checked" : ""}> Lymington Harbour client demo only</label>
               <label class="admin-span-2">Notes<textarea data-access-field="notes" placeholder="Notes for this login">${escapeHtml(user.notes || "")}</textarea></label>
               <label class="admin-access-checkbox"><input type="checkbox" data-access-field="active" ${user.active ? "checked" : ""}> Login is active</label>
             </div>
@@ -7854,6 +7856,7 @@ async function createAccessUser() {
   const label = els.accessLabelInput.value.trim();
   const expiresAt = els.accessExpiresAtInput.value.trim();
   const notes = els.accessNotesInput.value.trim();
+  const scopes = els.accessLymingtonScopeInput?.checked ? ["lymington"] : [];
 
   if (!username || !password) {
     els.accessUserStatus.innerHTML = detail("Report logins", "Add at least a username and password before creating a login.");
@@ -7864,7 +7867,7 @@ async function createAccessUser() {
   const response = await fetch("/api/access-users", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ username, password, label, expiresAt, notes, active: true })
+    body: JSON.stringify({ username, password, label, expiresAt, notes, scopes, active: true })
   });
   const payload = await response.json().catch(() => ({}));
   if (!response.ok) {
@@ -7876,6 +7879,7 @@ async function createAccessUser() {
   els.accessUsernameInput.value = "";
   els.accessPasswordInput.value = "";
   els.accessExpiresAtInput.value = "";
+  if (els.accessLymingtonScopeInput) els.accessLymingtonScopeInput.checked = false;
   els.accessNotesInput.value = "";
   state.accessUsers = payload.users || [];
   renderAccessUsersAdmin();
@@ -7894,7 +7898,8 @@ async function updateAccessUser(userId) {
     password: card.querySelector('[data-access-field="password"]')?.value || "",
     expiresAt: card.querySelector('[data-access-field="expiresAt"]')?.value.trim() || "",
     notes: card.querySelector('[data-access-field="notes"]')?.value.trim() || "",
-    active: Boolean(card.querySelector('[data-access-field="active"]')?.checked)
+    active: Boolean(card.querySelector('[data-access-field="active"]')?.checked),
+    scopes: card.querySelector('[data-access-field="lymington"]')?.checked ? ["lymington"] : []
   };
 
   els.accessUserStatus.innerHTML = detail("Report logins", "Saving login changes...");

@@ -9,3 +9,7 @@ assets/area8-trend-classification.png
 .local-dev/
 .env.local
 data/local-access-users.json
+
+# The Lymington Harbour r7 survey package is retrieved during the Render build
+# from its own private repository. It must never enter this public repository.
+private-assets/
