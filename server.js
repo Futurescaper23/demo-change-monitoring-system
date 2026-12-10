@@ -57,7 +57,9 @@ const mimeTypes = {
   ".png": "image/png",
   ".webp": "image/webp",
   ".svg": "image/svg+xml; charset=utf-8",
-  ".csv": "text/csv; charset=utf-8"
+  ".csv": "text/csv; charset=utf-8",
+  ".pdf": "application/pdf",
+  ".gz": "application/gzip"
 };
 
 ensureAccessUsersStore();
@@ -112,6 +114,12 @@ http.createServer(async (request, response) => {
       return;
     }
     serveLymingtonFile(request, response, url);
+    return;
+  }
+
+  if (session && !session.isMaster && hasLymingtonAccess(session)) {
+    response.writeHead(403, { "Content-Type": "text/plain; charset=utf-8", "Cache-Control": "no-store" });
+    response.end("This account has access to the Lymington Harbour demo only.");
     return;
   }
 
@@ -201,7 +209,10 @@ http.createServer(async (request, response) => {
   }
 
   const requestPath = url.pathname === "/" ? "/index.html" : url.pathname;
-  if (requestPath === "/private-assets" || requestPath.startsWith("/private-assets/")) {
+  const staticPath = path.posix.normalize(requestPath);
+  if (staticPath === "/private-assets" || staticPath.startsWith("/private-assets/")
+    || staticPath.split("/").some((name) => name.startsWith("."))
+    || staticPath === "/data/access-users.json") {
     response.writeHead(404, { "Content-Type": "text/plain; charset=utf-8" });
     response.end("Not found");
     return;
@@ -1030,7 +1041,10 @@ function serveLymingtonFile(request, response, url) {
     "Content-Type": mimeTypes[path.extname(filePath).toLowerCase()] || "application/octet-stream",
     "ETag": etag,
     "Cache-Control": "private, max-age=0, must-revalidate",
-    "Referrer-Policy": "same-origin"
+    "Referrer-Policy": "same-origin",
+    "X-Content-Type-Options": "nosniff",
+    "Permissions-Policy": "camera=(), microphone=(), geolocation=()",
+    "Content-Security-Policy": "default-src 'self'; connect-src 'self'; img-src 'self' data: https://server.arcgisonline.com; script-src 'self'; style-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'"
   };
   if (request.headers["if-none-match"] === etag) {
     response.writeHead(304, headers);

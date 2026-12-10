@@ -131,7 +131,9 @@ try {
     assert.equal(response.status, 200, `${protectedUrl} should be readable to the Lymington viewer`);
   }
   const hiddenPackage = await request("/private-assets/lymington-r7/overview.html", { headers: { Cookie: viewer.cookie } });
-  assert.equal(hiddenPackage.status, 404);
+  assert.equal(hiddenPackage.status, 403);
+  const otherDemo = await request("/", { headers: { Cookie: viewer.cookie } });
+  assert.equal(otherDemo.status, 403);
 
   const unrelated = await login("unrelated-test", "unrelated-test-password");
   assert.equal(unrelated.response.status, 200);
@@ -139,6 +141,9 @@ try {
   const denied = await request("/lymington/overview.html", { headers: { Cookie: unrelated.cookie } });
   assert.equal(denied.status, 403);
   assert.match(await denied.text(), /does not have access/i);
+
+  const privateCheckout = await request("/private-assets/lymington-package/RELEASE.json", { headers: { Cookie: unrelated.cookie } });
+  assert.equal(privateCheckout.status, 404);
 
   const existingDemo = await request("/", { headers: { Cookie: unrelated.cookie } });
   assert.equal(existingDemo.status, 200);

@@ -1,0 +1,3 @@
+[submodule "lymington-package"]
+	path = private-assets/lymington-package
+	url = https://github.com/Futurescaper23/lymington-harbour-private-package.git
